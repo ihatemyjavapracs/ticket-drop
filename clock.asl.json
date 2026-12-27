@@ -1,0 +1,28 @@
+{
+  "Comment": "The clock of one drop. Input: {\"sale_at\": unix seconds, \"ends_at\": unix seconds}",
+  "StartAt": "OpenDoors",
+  "States": {
+    "OpenDoors": {"Type": "Task", "Resource": "${GateArn}",
+      "Parameters": {"action": "open", "sale_at.$": "$.sale_at", "ends_at.$": "$.ends_at"},
+      "ResultPath": "$.open", "Next": "WaitForSale",
+      "Retry": [{"ErrorEquals": ["ValueError"], "MaxAttempts": 0},
+                {"ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 5}]},
+    "WaitForSale": {"Type": "Wait", "TimestampPath": "$.open.sale_time", "Next": "LetJoinsArrive"},
+    "LetJoinsArrive": {"Type": "Wait", "Seconds": 10, "Next": "Freeze"},
+    "Freeze": {"Type": "Task", "Resource": "${GateArn}",
+      "Parameters": {"action": "freeze"}, "ResultPath": null, "Next": "WaitForWorkers",
+      "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 8}]},
+    "WaitForWorkers": {"Type": "Wait", "Seconds": 15, "Next": "Draw"},
+    "Draw": {"Type": "Task", "Resource": "${GateArn}",
+      "Parameters": {"action": "draw"}, "ResultPath": null, "Next": "Tick",
+      "Retry": [{"ErrorEquals": ["ValueError"], "MaxAttempts": 0},
+                {"ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 8}]},
+    "Tick": {"Type": "Task", "Resource": "${GateArn}",
+      "Parameters": {"action": "tick"}, "ResultPath": "$.tick", "Next": "Finished?",
+      "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "BackoffRate": 1.5, "MaxDelaySeconds": 20, "MaxAttempts": 20}]},
+    "Finished?": {"Type": "Choice", "Default": "Pause",
+      "Choices": [{"Variable": "$.tick.done", "BooleanEquals": true, "Next": "Closed"}]},
+    "Pause": {"Type": "Wait", "Seconds": 5, "Next": "Tick"},
+    "Closed": {"Type": "Succeed"}
+  }
+}

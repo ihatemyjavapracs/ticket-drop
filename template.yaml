@@ -1,0 +1,313 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Ticket drop. Sells a fixed number of seats fairly. Nothing here is billed by the hour.
+
+Parameters:
+  SiteOrigin:
+    Type: String
+    Description: The website allowed to call the API, such as https://name.github.io
+    AllowedPattern: https?://[^/*]+
+  SeedParameter:
+    Type: String
+    Default: /ticket-drop/seed
+    Description: Name of an SSM SecureString you create first. The draw seed.
+  StaffKeyParameter:
+    Type: String
+    Default: /ticket-drop/staff-key
+    Description: Name of an SSM SecureString you create first. The key staff type in.
+  Seats:
+    Type: Number
+    Default: 500
+    MinValue: 1
+    MaxValue: 999
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE: !Ref Table
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    # Deleted with the stack on purpose, so a teardown leaves nothing behind.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+
+  # ---------- public status file ----------
+  StatusBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [GET]
+            AllowedOrigins: [!Ref SiteOrigin]
+            AllowedHeaders: ["*"]
+            MaxAge: 3600
+
+  StatusBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StatusBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            # Only these two files are public.
+            Resource:
+              - !Sub ${StatusBucket.Arn}/status.json
+              - !Sub ${StatusBucket.Arn}/draw.json
+
+  # ---------- queues ----------
+  JoinDeadLetters:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true}
+  JoinQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 60
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt JoinDeadLetters.Arn, maxReceiveCount: 5}
+  ReleaseDeadLetters:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true}
+  ReleaseQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 60
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt ReleaseDeadLetters.Arn, maxReceiveCount: 5}
+
+  # ---------- front door ----------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Joining goes from API Gateway straight into the queue. It is written here, not
+      # as its own resource, because the limit below needs the route to exist first.
+      DefinitionBody:
+        openapi: "3.0.1"
+        info: {title: ticket-drop, version: "1.0"}
+        paths:
+          /join:
+            post:
+              responses: {default: {description: Accepted into the queue}}
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                integrationSubtype: SQS-SendMessage
+                payloadFormatVersion: "1.0"
+                connectionType: INTERNET
+                credentials: !GetAtt ApiToQueueRole.Arn
+                requestParameters:
+                  QueueUrl: !Ref JoinQueue
+                  MessageBody: $request.body
+      CorsConfiguration:
+        AllowOrigins: [!Ref SiteOrigin]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type, x-fan-secret, x-staff-key]
+        MaxAge: 3600
+      # Joins never touch Lambda, so they may be fast. Everything else is kept
+      # to a pace that a new account's 10 Lambda slots can serve.
+      DefaultRouteSettings: {ThrottlingRateLimit: 50, ThrottlingBurstLimit: 50}
+      RouteSettings:
+        "POST /join": {ThrottlingRateLimit: 2000, ThrottlingBurstLimit: 4000}
+
+  ApiToQueueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: apigateway.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: send-joins
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt JoinQueue.Arn}
+
+  # ---------- code ----------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api.handler
+      Timeout: 15
+      Environment:
+        Variables:
+          RELEASE_QUEUE: !Ref ReleaseQueue
+          JOIN_DLQ: !Ref JoinDeadLetters
+          RELEASE_DLQ: !Ref ReleaseDeadLetters
+          STAFF_KEY_PARAMETER: !Ref StaffKeyParameter
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt Table.Arn
+            - {Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt ReleaseQueue.Arn}
+            - Effect: Allow
+              Action: sqs:GetQueueAttributes
+              Resource: [!GetAtt JoinDeadLetters.Arn, !GetAtt ReleaseDeadLetters.Arn]
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${StaffKeyParameter}
+      Events:
+        Me: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: /me}}
+        Hold: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /hold}}
+        Pay: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /pay}}
+        Requeue: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /requeue}}
+        CheckIn: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /checkin}}
+        Stats: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: /stats}}
+
+  JoinFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: worker.join_handler
+      Timeout: 10   # must stay below WaitForWorkers in clock.asl.json
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt Table.Arn
+      Events:
+        Joins:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt JoinQueue.Arn
+            BatchSize: 10
+            ScalingConfig: {MaximumConcurrency: 3}
+
+  ReleaseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: worker.release_handler
+      Timeout: 10
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - {Effect: Allow, Action: dynamodb:UpdateItem, Resource: !GetAtt Table.Arn}
+      Events:
+        Releases:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ReleaseQueue.Arn
+            BatchSize: 10
+            ScalingConfig: {MaximumConcurrency: 2}
+
+  GateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: gate.handler
+      Timeout: 120
+      MemorySize: 512
+      Environment:
+        Variables:
+          SEATS: !Ref Seats
+          STATUS_BUCKET: !Ref StatusBucket
+          SEED_PARAMETER: !Ref SeedParameter
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:Scan, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: [!Sub "${StatusBucket.Arn}/status.json", !Sub "${StatusBucket.Arn}/draw.json"]
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SeedParameter}
+
+  Clock:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: clock.asl.json
+      DefinitionSubstitutions: {GateArn: !GetAtt GateFunction.Arn}
+      Policies:
+        - LambdaInvokePolicy: {FunctionName: !Ref GateFunction}
+
+  # ---------- logs expire, so they cannot pile up cost ----------
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 7}
+  JoinLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${JoinFunction}", RetentionInDays: 7}
+  ReleaseLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ReleaseFunction}", RetentionInDays: 7}
+  GateLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${GateFunction}", RetentionInDays: 7}
+
+  # ---------- alarms ----------
+  LostJoins:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A join failed five times and needs a person to look.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt JoinDeadLetters.QueueName}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  ClockFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The clock stopped, so nobody new is being let in.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions: [{Name: StateMachineArn, Value: !Ref Clock}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  ApiErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The code fans call is crashing.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref ApiFunction}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  StatusUrl:
+    Value: !Sub https://${StatusBucket.RegionalDomainName}/status.json
+  ClockArn:
+    Value: !Ref Clock
+  TableName:
+    Value: !Ref Table
