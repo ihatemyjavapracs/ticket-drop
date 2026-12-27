@@ -3,7 +3,8 @@
 Read this before an interview. Each part says what it does and why we chose it.
 
 **Status:** the backend code exists and passes its tests on one computer, using Amazon's own
-DynamoDB Local. Nothing has run on real AWS yet. There is no website yet.
+DynamoDB Local. The website works with that code and also has a demo with sample data. Nothing has run on real
+AWS yet.
 
 ## The problem
 
@@ -65,6 +66,18 @@ wrong: the system falls over, the same seat is sold twice, or only the fastest n
 - **Does:** pretends to charge. You choose "approve" or "decline". No card details exist.
 - **Why:** it lets us show every path without real money.
 
+### The website
+- **Does:** shows the sale, your place, your seat, the test payment, your ticket and the staff page.
+- **Why plain files:** no framework and no build step, so GitHub Pages can host it for free and you
+  can explain every line. `app.js` draws the screens and `style.css` is the poster look.
+- **Demo or real:** if `config.js` is empty, it uses `demo.js`, a pretend backend in the browser. If
+  it holds the AWS addresses, it uses `live.js`. The screens are the same for both.
+- **Waiting room:** the water rises as people are let in and reaches your flag when it is your turn.
+  The page reads only the small public file while you wait, and fans far back check less often.
+- **Checking the draw:** the page can repeat the draw in the fan's own browser (`draw.js`).
+- **Your key:** the browser makes a secret key and sends only its fingerprint when you join. If you
+  clear your browsing data, the place is lost.
+
 ### SAM template: the whole system in one file
 - **Does:** `template.yaml` describes every AWS part, so AWS can build or delete it all at once.
 - **Why:** repeatable, reviewable, and easy to remove so it cannot keep costing money.
@@ -83,3 +96,5 @@ wrong: the system falls over, the same seat is sold twice, or only the fastest n
 - One person can join from several browsers. A real sale needs a verified college ID.
 - If the reply to a ticket scan is lost and retried, staff may see "already used" for a real
   guest. The time shown will be a second or two ago.
+- After the draw, every fan asks once for their number. In a very big sale those requests are slowed
+  down on purpose, so some fans see "Finding your place" for a minute or two.

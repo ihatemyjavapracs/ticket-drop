@@ -1,6 +1,8 @@
-"""Runs the whole backend on this computer, so k6 can test it without AWS.
+"""Runs the backend and the website on this computer, without AWS.
 
     python load/local_server.py <seats> <seconds until the sale> <port>
+
+Open http://127.0.0.1:<port>/ to use the website, or point k6 at it.
 
 Real: our Python code, the Step Functions definition, DynamoDB Local.
 Imitated: API Gateway (a small web server), SQS and S3 (moto), Lambda scaling
@@ -9,6 +11,7 @@ Imitated: API Gateway (a small web server), SQS and S3 (moto), Lambda scaling
 import atexit
 import json
 import logging
+import mimetypes
 import os
 import pathlib
 import signal
@@ -19,7 +22,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-root = pathlib.Path(__file__).parent.parent
+root = pathlib.Path(__file__).resolve().parent.parent
+site = root / "site"
 sys.path[:0] = [str(root / "src"), str(root / "tests")]
 seats, delay, port = map(int, sys.argv[1:4])
 os.environ.update(AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test",
@@ -98,6 +102,11 @@ class Door(BaseHTTPRequestHandler):
             answer = {"statusCode": 200, "body": "{}"}
         elif route == "GET /status.json":
             answer = {"statusCode": 200, "body": status_file}
+        elif route == "GET /draw.json":
+            try:
+                answer = {"statusCode": 200, "body": json.dumps(local.read_public("draw.json"))}
+            except Exception:
+                answer = {"statusCode": 404, "body": "{}"}
         elif route in api.ROUTES:
             try:
                 with lambda_slots:
@@ -108,7 +117,7 @@ class Door(BaseHTTPRequestHandler):
                 logging.exception(route)
                 answer = {"statusCode": 500, "body": "{}"}
         else:
-            answer = {"statusCode": 404, "body": "{}"}
+            return self.send_site_file()
         data = answer["body"].encode()
         self.send_response(answer["statusCode"])
         self.send_header("content-type", "application/json")
@@ -117,6 +126,25 @@ class Door(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     do_GET = do_POST = do
+
+    def send_site_file(self):
+        """The website, with config.js pointing at this server instead of the demo."""
+        name = self.path.split("?")[0].lstrip("/") or "index.html"
+        file = (site / name).resolve()
+        if name == "config.js":
+            here = f"http://{self.headers['host']}"
+            data = (f"export const API_URL = '{here}';\n"
+                    f"export const STATUS_URL = '{here}/status.json';\n").encode()
+        elif self.command == "GET" and file.is_relative_to(site) and file.is_file():
+            data = file.read_bytes()
+        else:
+            data = None
+        self.send_response(404 if data is None else 200)
+        kind = "text/javascript" if name.endswith(("js", "mjs")) else mimetypes.guess_type(name)[0]
+        self.send_header("content-type", kind or "application/octet-stream")
+        self.send_header("content-length", str(len(data or b"")))
+        self.end_headers()
+        self.wfile.write(data or b"")
 
     def log_message(self, *args):
         pass

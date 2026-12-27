@@ -3,7 +3,11 @@
 Sells 500 college fest tickets fairly when thousands of people click at the same second, on AWS
 serverless. No seat can be sold twice, and a random draw decides the queue, not the fastest wifi.
 
-**Status:** backend built and tested on one computer. Not yet deployed to AWS. Website next.
+**[Try the demo](https://ihatemyjavapracs.github.io/ticket-drop/)** (sample data, runs in your browser)
+
+![The event page, and the waiting room where a rising tide shows your place](docs/website.png)
+
+**Status:** backend and website built and tested on one computer. Not yet deployed to AWS.
 
 ## Measured so far (local only)
 
@@ -22,6 +26,10 @@ the database.
 Holds were cut to 20 seconds and turns to 15 so that expiries happened during the test. Response
 times are left out on purpose: they describe one computer, not AWS.
 
+The website was also used against the real backend code in Chrome, on desktop and phone sizes: join,
+wait, hold, let a hold expire, decline, pay, scan the QR, and get refused at the second scan. Every
+screen passes the axe accessibility checks, and buying works with the keyboard alone.
+
 ## Run it yourself
 
 You need Python 3.13 and DynamoDB Local on port 8000. With Docker:
@@ -36,6 +44,10 @@ Then, in PowerShell:
     pytest
     cfn-lint template.yaml
 
+To see the website with the real backend, run `python load/local_server.py 500 60 9000` and open
+http://127.0.0.1:9000. The staff key there is `local-staff-key`. For the website demo alone, run
+`python -m http.server 8100 -d site` and open http://127.0.0.1:8100.
+
 For the full sale, install [k6](https://k6.io), start `python load/local_server.py 500 20 9000`, wait for
 "ready", then in a second window:
 
@@ -48,7 +60,11 @@ For the full sale, install [k6](https://k6.io), start `python load/local_server.
 | `src/store.py` | Every rule that protects a seat |
 | `src/api.py`, `src/worker.py`, `src/gate.py` | What fans call, the queue readers, the sale's clock |
 | `src/draw.py` | The random draw, small enough to check by hand |
+| `site/` | The website. No framework and no build step. `demo.js` holds the sample data |
 | `template.yaml`, `clock.asl.json` | All the AWS parts |
 | `tests/`, `load/` | Automated tests, load test and the independent audit |
 | `docs/decisions/` | Ten one-page decisions: options, choice, reason, trade-off |
 | `NOTES.md` | Each part in plain words |
+
+High Tide is a made-up fest. Fonts: Bowlby One and Barlow (SIL Open Font License). QR codes:
+qrcode-generator by Kazuhiko Arase (MIT). The artwork was made for this project.
