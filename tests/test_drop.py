@@ -371,6 +371,16 @@ def test_bad_requests(sale):
     assert bad["statusCode"] == 400
 
 
+def test_erase_only_after_the_sale(sale, clock):
+    sale(seats=2, fans=3)
+    buy(next(n for n in range(3) if store.fan(fan_id(n))["state"] == "in"))
+    with pytest.raises(ValueError):
+        gate.handler({"action": "erase"}, None)
+    clock.skip(7000)
+    gate.handler({"action": "erase"}, None)
+    assert scan() == []
+
+
 # ---------- the clock ----------
 
 def test_real_step_functions_definition_sells_out(table, clock, monkeypatch):

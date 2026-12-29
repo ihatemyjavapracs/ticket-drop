@@ -53,6 +53,19 @@ For the full sale, install [k6](https://k6.io), start `python load/local_server.
 
     k6 run -e API=http://127.0.0.1:9000 -e STATUS=http://127.0.0.1:9000/status.json -e FANS=1000 load/drop.js
 
+## Put it on AWS
+
+You need only the [AWS CLI](https://aws.amazon.com/cli/) 2.32 or newer, signed in with `aws login`, so no AWS
+keys are stored. In PowerShell:
+
+    powershell -ExecutionPolicy Bypass -File aws\deploy.ps1
+    powershell -ExecutionPolicy Bypass -File aws\sale.ps1 -Minutes 3
+    powershell -ExecutionPolicy Bypass -File aws\teardown.ps1
+
+`teardown.ps1` deletes everything and then looks for anything left behind. Nothing is billed by the
+hour. The estimate is about $0.13 for a 500-person sale. The website shows the demo by default; add
+`?live` to its address to use the deployed backend.
+
 ## Find your way around
 
 | Path | What it is |
@@ -62,6 +75,7 @@ For the full sale, install [k6](https://k6.io), start `python load/local_server.
 | `src/draw.py` | The random draw, small enough to check by hand |
 | `site/` | The website. No framework and no build step. `demo.js` holds the sample data |
 | `template.yaml`, `clock.asl.json` | All the AWS parts |
+| `aws/` | Deploy, start a sale, remove everything |
 | `tests/`, `load/` | Automated tests, load test and the independent audit |
 | `docs/decisions/` | Ten one-page decisions: options, choice, reason, trade-off |
 | `NOTES.md` | Each part in plain words |

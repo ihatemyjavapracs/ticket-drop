@@ -171,6 +171,15 @@ def open_drop(seats, sale_at, ends_at, seed_hash):
                              "seed_hash": seed_hash})])
 
 
+def erase_everything():
+    """The DROP record goes last, so a half-finished erase can simply be run again."""
+    pages = db().get_paginator("scan").paginate(
+        TableName=table(), ConsistentRead=True, ProjectionExpression="pk, sk")
+    keys = [i for page in pages for i in page["Items"] if i["pk"]["S"] != "DROP"]
+    for k in keys + [key("DROP", "DROP")]:
+        db().delete_item(TableName=table(), Key=k)
+
+
 def drop():
     return get("DROP", "DROP")
 

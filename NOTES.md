@@ -82,6 +82,15 @@ wrong: the system falls over, the same seat is sold twice, or only the fastest n
 - **Does:** `template.yaml` describes every AWS part, so AWS can build or delete it all at once.
 - **Why:** repeatable, reviewable, and easy to remove so it cannot keep costing money.
 
+### Deploy and teardown scripts
+- **Does:** `aws/deploy.ps1` creates everything, `aws/sale.ps1` starts one sale, and
+  `aws/teardown.ps1` deletes everything and checks that nothing is left.
+- **Why:** a forgotten resource is how students get surprise bills. Deleting should be as easy as
+  creating.
+- **Why `aws login`:** it gives temporary access, so there is no permanent key to leak.
+- **Not in the stack:** the two secret keys and the code bucket. CloudFormation cannot create an
+  encrypted secret in Parameter Store, and the code must be uploaded before the stack exists.
+
 ## Words worth knowing
 
 - **Idempotent:** doing it twice has the same effect as doing it once. A double click on Pay

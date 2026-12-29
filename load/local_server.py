@@ -134,7 +134,8 @@ class Door(BaseHTTPRequestHandler):
         if name == "config.js":
             here = f"http://{self.headers['host']}"
             data = (f"export const API_URL = '{here}';\n"
-                    f"export const STATUS_URL = '{here}/status.json';\n").encode()
+                    f"export const STATUS_URL = '{here}/status.json';\n"
+                    "export const ALWAYS_LIVE = true;\n").encode()
         elif self.command == "GET" and file.is_relative_to(site) and file.is_file():
             data = file.read_bytes()
         else:

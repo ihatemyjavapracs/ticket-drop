@@ -1,8 +1,10 @@
 import qrcode from './vendor/qrcode.mjs';
-import { API_URL, STATUS_URL } from './config.js';
+import * as config from './config.js';
 import { check, sha256 } from './draw.js';
 
-const isDemo = !(API_URL && STATUS_URL);
+// The demo is the default, so the shared link keeps working when AWS is torn down.
+const wantsLive = config.ALWAYS_LIVE || new URLSearchParams(location.search).has('live');
+const isDemo = !(wantsLive && config.API_URL && config.STATUS_URL);
 const backend = await import(isDemo ? './demo.js' : './live.js');
 const main = document.getElementById('main');
 

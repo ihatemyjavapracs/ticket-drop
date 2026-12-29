@@ -39,7 +39,7 @@ def publish_status(drop, serving=0, tail=0, seats_left=None):
 
 def handler(event, context):
     return {"open": open_doors, "freeze": freeze, "draw": run_draw,
-            "tick": tick}[event["action"]](event)
+            "tick": tick, "erase": erase}[event["action"]](event)
 
 
 def open_doors(event):
@@ -89,3 +89,12 @@ def tick(event):
         drop = store.drop()
     publish_status(drop, serving, int(store.get("QUEUE", "QUEUE")["tail"]), left)
     return {"done": drop["state"] == "closed"}
+
+
+def erase(event):
+    """Clear a finished sale so the same table can hold the next one. Only an
+    administrator can ask for this; the clock and the website never do."""
+    drop = store.drop()
+    if drop and drop["state"] == "selling" and store.now() < drop["ends_at"]:
+        raise ValueError("this sale has not ended yet")
+    store.erase_everything()

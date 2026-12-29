@@ -242,6 +242,7 @@ Resources:
   Clock:
     Type: AWS::Serverless::StateMachine
     Properties:
+      Name: !Sub ${AWS::StackName}-clock
       DefinitionUri: clock.asl.json
       DefinitionSubstitutions: {GateArn: !GetAtt GateFunction.Arn}
       Policies:
@@ -311,3 +312,5 @@ Outputs:
     Value: !Ref Clock
   TableName:
     Value: !Ref Table
+  GateName:
+    Value: !Ref GateFunction
