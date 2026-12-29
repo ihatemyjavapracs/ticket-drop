@@ -25,7 +25,6 @@ Globals:
   Function:
     Runtime: python3.13
     Architectures: [arm64]
-    CodeUri: src/
     MemorySize: 256
     Environment:
       Variables:
@@ -150,6 +149,7 @@ Resources:
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
+      CodeUri: src/
       Handler: api.handler
       Timeout: 15
       Environment:
@@ -182,6 +182,7 @@ Resources:
   JoinFunction:
     Type: AWS::Serverless::Function
     Properties:
+      CodeUri: src/
       Handler: worker.join_handler
       Timeout: 10   # must stay below WaitForWorkers in clock.asl.json
       Policies:
@@ -201,6 +202,7 @@ Resources:
   ReleaseFunction:
     Type: AWS::Serverless::Function
     Properties:
+      CodeUri: src/
       Handler: worker.release_handler
       Timeout: 10
       Policies:
@@ -218,6 +220,7 @@ Resources:
   GateFunction:
     Type: AWS::Serverless::Function
     Properties:
+      CodeUri: src/
       Handler: gate.handler
       Timeout: 120
       MemorySize: 512
